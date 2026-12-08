@@ -7,7 +7,9 @@ import static org.mockito.BDDMockito.given;
 import com.example.gateway.domain.PaymentStatus;
 import com.example.gateway.processor.BankSimulatorAdapter;
 import com.example.gateway.routing.ProcessorResult;
+import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -26,6 +28,11 @@ import org.springframework.http.ResponseEntity;
  *
  * <p>The processor is mocked so the test needs no bank simulator and can live in the default
  * {@code mvn verify} run; the real downstream is covered by {@code PaymentE2ETest} ({@code @Tag("e2e")}).
+ *
+ * <p>This class shares its cached Spring context - and therefore its {@link MeterRegistry} - with
+ * {@code LoggingOutputGateTest}, which sends a payment of its own. Assertions are therefore written
+ * as deltas: "the counter moved by exactly one" is the property under test, and it holds no matter
+ * which class runs first.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class ObservabilityMetricsGateTest {
@@ -55,6 +62,15 @@ class ObservabilityMetricsGateTest {
         given(bankSimulatorAdapter.authorize(any()))
                 .willReturn(new ProcessorResult(PaymentStatus.AUTHORIZED, null, false, "auth-metrics"));
 
+        // Snapshot before acting: this class shares its cached Spring context - and therefore its
+        // MeterRegistry - with LoggingOutputGateTest, which sends its own payment. Absolute values
+        // would then depend on test order; deltas are what actually prove "one request, one count".
+        double requests201Before = count("payment.api.requests", "method", "POST", "http_status", "201");
+        double requests400Before = count("payment.api.requests", "method", "POST", "http_status", "400");
+        double durationsBefore = timerCount("payment.api.duration");
+        double authorizedBefore = count("payment.outcome", "status", "AUTHORIZED");
+        double absentBefore = count("payment.idempotency.events", "result", "ABSENT");
+
         ResponseEntity<String> authorized = post(VALID_BODY);
         assertThat(authorized.getStatusCode().value()).isEqualTo(201);
 
@@ -62,26 +78,39 @@ class ObservabilityMetricsGateTest {
         assertThat(rejected.getStatusCode().value()).isEqualTo(400);
 
         // --- technical metrics: the tag carries the status the CLIENT received ---
-        assertThat(counter("method", "POST", "http_status", "201")).isEqualTo(1.0);
-        assertThat(counter("method", "POST", "http_status", "400")).isEqualTo(1.0);
-        assertThat(meterRegistry.find("payment.api.duration").timers())
+        assertThat(count("payment.api.requests", "method", "POST", "http_status", "201") - requests201Before)
+                .as("one 201 response increments payment.api.requests exactly once")
+                .isEqualTo(1.0);
+        assertThat(count("payment.api.requests", "method", "POST", "http_status", "400") - requests400Before)
+                .as("one 400 response increments payment.api.requests exactly once")
+                .isEqualTo(1.0);
+        assertThat(timerCount("payment.api.duration") - durationsBefore)
                 .as("payment.api.duration must be recorded for both calls")
-                .hasSizeGreaterThanOrEqualTo(2)
-                .allSatisfy(timer -> assertThat(timer.count()).isPositive());
+                .isGreaterThanOrEqualTo(2.0);
 
         // --- business metrics, written by PaymentCommandService ---
-        assertThat(meterRegistry.get("payment.outcome").tag("status", "AUTHORIZED").counter().count())
+        assertThat(count("payment.outcome", "status", "AUTHORIZED") - authorizedBefore)
+                .as("the authorized payment increments payment.outcome exactly once")
                 .isEqualTo(1.0);
-        assertThat(meterRegistry.get("payment.idempotency.events").tag("result", "ABSENT").counter().count())
+        assertThat(count("payment.idempotency.events", "result", "ABSENT") - absentBefore)
+                .as("a fresh key records exactly one ABSENT idempotency event")
                 .isEqualTo(1.0);
     }
 
-    private double counter(String firstKey, String firstValue, String secondKey, String secondValue) {
-        return meterRegistry.get("payment.api.requests")
-                .tag(firstKey, firstValue)
-                .tag(secondKey, secondValue)
-                .counter()
-                .count();
+    /**
+     * Reads a counter, treating "meter not created yet" as zero so the assertions can compare
+     * before/after values instead of assuming an empty registry.
+     */
+    private double count(String name, String... tags) {
+        Counter counter = meterRegistry.find(name).tags(tags).counter();
+        return counter == null ? 0.0 : counter.count();
+    }
+
+    /** Sums the recorded samples across every timer instance registered under {@code name}. */
+    private double timerCount(String name) {
+        return meterRegistry.find(name).timers().stream()
+                .mapToDouble(Timer::count)
+                .sum();
     }
 
     private ResponseEntity<String> post(String body) {

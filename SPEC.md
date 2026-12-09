@@ -61,8 +61,13 @@ Gradle 文件在 Phase 2 Slice 1 中删除。任何在 git history 中看到 `bu
 
 ### 2.1 Header 语义
 
-- `Idempotency-Key`：可选。
-- 未提供时：不启用幂等写路径保护，支付仍正常处理。
+- `Idempotency-Key`：**必填**（OpenAPI `required: true`）。
+- 未提供时：返回 `400 INVALID_REQUEST`（Spring 在参数解析阶段抛出 `MissingRequestHeaderException`），
+  在校验与任何下游调用之前终止，不产生副作用。
+- 空白值（`""` 或纯空格）：同样返回 `400 INVALID_REQUEST`，否则所有空 key 调用方会共用同一个幂等槽位。
+- 超过 255 字符（`maxLength`）：返回 `400 INVALID_REQUEST`，而不是由兜底 handler 变成 `500 retryable=true`。
+- 服务端**绝不生成兜底 key**：客户端超时重试必须复用原 key；服务端生成的 key 会让重试看起来是
+  全新请求，从而重复扣款 —— 这正是幂等要防止的问题。
 - 提供时：启用完整幂等语义。
 
 ### 2.2 指纹定义
@@ -229,8 +234,12 @@ paths:
       parameters:
         - name: Idempotency-Key
           in: header
-          required: false
-          description: Optional idempotency key. When present, full idempotency semantics apply.
+          required: true
+          description: >-
+            Mandatory for payment authorization to prevent duplicate charges on retries.
+            The gateway never generates a key: a client that retries after a timeout must
+            present the same key so the first result is replayed instead of authorizing twice.
+            A missing header is rejected with 400 / INVALID_REQUEST.
           schema:
             type: string
             maxLength: 255

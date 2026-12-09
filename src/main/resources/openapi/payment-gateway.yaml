@@ -13,8 +13,12 @@ paths:
       parameters:
         - name: Idempotency-Key
           in: header
-          required: false
-          description: Optional idempotency key. When present, full idempotency semantics apply.
+          required: true
+          description: >-
+            Mandatory for payment authorization to prevent duplicate charges on retries.
+            The gateway never generates a key: a client that retries after a timeout must
+            present the same key so the first result is replayed instead of authorizing twice.
+            A missing header is rejected with 400 / INVALID_REQUEST.
           schema:
             type: string
             maxLength: 255

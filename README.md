@@ -134,6 +134,9 @@ means "same key, different request".
 
 ## 6. API Contract
 
+Every `POST /payments` call **must** carry the `Idempotency-Key` header (mandatory, ≤ 255 chars);
+`GET /payments/{id}` takes none. The table below maps each endpoint/status pair to its problem body.
+
 | Endpoint | Status | `type` (RFC 7807) | `gatewayErrorCode` | `retryable` |
 |---|---|---|---|---|
 | `POST /payments` | `201` | — (payment body) | — | `false` |
@@ -145,6 +148,14 @@ means "same key, different request".
 | `POST /payments` | `502` | `urn:gateway:error:processor-uncertain` | `PROCESSOR_UNCERTAIN` | `true` |
 | `POST /payments` | `503` | `urn:gateway:error:processor-unavailable` | `PROCESSOR_UNAVAILABLE` | `true` |
 | `POST /payments` | `504` | `urn:gateway:error:processor-timeout` | `PROCESSOR_TIMEOUT` | `true` |
+
+`Idempotency-Key` is **mandatory** on `POST /payments`. A request without the header is rejected
+with `400` / `INVALID_REQUEST` while Spring resolves the arguments — before validation runs and
+before any processor is touched. A blank or whitespace-only value is refused the same way, as is one
+longer than 255 characters — every blank-key caller would otherwise share a single idempotency slot.
+The gateway never generates a key on the caller's behalf: a client that retries after a timeout must
+present its **own** key, because a server-invented key would look brand new and authorize the payment
+a second time.
 
 Problem bodies carry exactly `type`, `title`, `status`, `gatewayErrorCode` and `retryable` — no
 `detail`, no `instance`, no downstream text. Status, `type` and `title` are all derived from the
@@ -261,7 +272,7 @@ make verify-gate # release gate: full build + coverage threshold + OWASP scan
 
 Authorize a payment (replace the two `<...>` placeholders — any Luhn-valid 16-digit number works,
 and its **last digit** picks the simulator outcome: odd → authorized, even → declined,
-`0` → uncertain / 502):
+`0` → uncertain / 502). The `Idempotency-Key` header is **required** — see section 6:
 
 ```bash
 curl -s -X POST http://localhost:8090/payments \
@@ -297,7 +308,8 @@ curl -s -X POST http://localhost:8090/payments \
 ```
 
 Replaying the same `Idempotency-Key` returns this exact response without touching the bank; changing
-the body under the same key returns `422`.
+the body under the same key returns `422`. Omitting the header entirely returns `400`
+(`INVALID_REQUEST`) — the gateway will not invent a key for you.
 
 - **Configuration** — externalized in `application.yml` (`server.port`, `bank.merchant-accounts`,
   the actuator surface). `BANK_URL` overrides the downstream location in containers.

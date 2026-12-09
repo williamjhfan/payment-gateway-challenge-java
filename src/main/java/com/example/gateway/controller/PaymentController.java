@@ -4,6 +4,7 @@ import com.example.gateway.api.DefaultApi;
 import com.example.gateway.api.model.PaymentRequest;
 import com.example.gateway.api.model.PaymentResponse;
 import com.example.gateway.domain.Payment;
+import com.example.gateway.exception.InvalidRequestException;
 import com.example.gateway.service.command.PaymentCommandService;
 import com.example.gateway.service.query.PaymentQueryService;
 import java.util.UUID;
@@ -35,14 +36,20 @@ public class PaymentController implements DefaultApi {
     }
 
     @Override
-    public ResponseEntity<PaymentResponse> postPayment(PaymentRequest paymentRequest, String idempotencyKey) {
-        // The header is optional. Generating a key keeps the flow identical (and keeps
-        // the store's non-null contract) while giving this request no idempotent protection.
-        String effectiveKey = idempotencyKey == null || idempotencyKey.isBlank()
-                ? UUID.randomUUID().toString()
-                : idempotencyKey;
+    public ResponseEntity<PaymentResponse> postPayment(String idempotencyKey, PaymentRequest paymentRequest) {
+        // INV-2: the header is mandatory (OpenAPI {@code required: true}), so Spring rejects a
+        // request without it as MissingRequestHeaderException -> 400 INVALID_REQUEST before this
+        // method is reached. Never generate a key here: a client that retries after a timeout must
+        // replay its own key, because a server-invented key would authorize the payment a second
+        // time - which is exactly the double charge idempotency exists to prevent.
+        if (idempotencyKey.isBlank()) {
+            // A blank header satisfies @RequestHeader(required = true) yet carries no key at all.
+            // Without this guard every blank-key caller would share one slot in the store, so
+            // unrelated merchants would collide with 409/422; refusing it is the honest answer.
+            throw new InvalidRequestException();
+        }
 
-        return apiMapper.toHttpResponse(commandService.process(paymentRequest, effectiveKey));
+        return apiMapper.toHttpResponse(commandService.process(paymentRequest, idempotencyKey));
     }
 
     @Override

@@ -6,7 +6,7 @@ import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
-import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -30,7 +30,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
@@ -334,20 +333,67 @@ class PaymentControllerTest {
     }
 
     @Test
-    void postWithoutIdempotencyKeySucceeds() throws Exception {
-        given(commandService.process(any(), any()))
-                .willReturn(payment(PaymentStatus.AUTHORIZED, null, false, "auth-x"));
+    void postWithOverlongIdempotencyKeyReturns400() throws Exception {
+        // The contract caps the key at 255 characters. That is a permanent client mistake, so it
+        // must not be answered with 500 retryable = true.
+        mockMvc.perform(post("/payments")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("Idempotency-Key", "k".repeat(256))
+                        .content(REQUEST_BODY))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.type").value("urn:gateway:error:invalid-request"))
+                .andExpect(jsonPath("$.title").value("Bad Request"))
+                .andExpect(jsonPath("$.gatewayErrorCode").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.retryable").value(false))
+                .andExpect(content().string(not(containsString("k".repeat(256)))));
 
+        verifyNoInteractions(commandService);
+    }
+
+    @Test
+    void postWithBlankIdempotencyKeyReturns400() throws Exception {
+        // A blank header passes @RequestHeader(required = true) but is not a key: it must not be
+        // accepted, because every blank-key caller would share a single slot in the store.
+        mockMvc.perform(post("/payments")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("Idempotency-Key", "   ")
+                        .content(REQUEST_BODY))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.type").value("urn:gateway:error:invalid-request"))
+                .andExpect(jsonPath("$.title").value("Bad Request"))
+                .andExpect(jsonPath("$.gatewayErrorCode").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.retryable").value(false));
+
+        verifyNoInteractions(commandService);
+    }
+
+    @Test
+    void postWithoutIdempotencyKeyReturns400() throws Exception {
         mockMvc.perform(post("/payments")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(REQUEST_BODY))
-                .andExpect(status().isCreated());
+                // 1. status
+                .andExpect(status().isBadRequest())
+                // 2. type URN
+                .andExpect(jsonPath("$.type").value("urn:gateway:error:invalid-request"))
+                // 3. title
+                .andExpect(jsonPath("$.title").value("Bad Request"))
+                // 4. gatewayErrorCode
+                .andExpect(jsonPath("$.gatewayErrorCode").value("INVALID_REQUEST"))
+                // 5. retryable
+                .andExpect(jsonPath("$.retryable").value(false))
+                // 6. no PCI, no diagnostics
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.cardNumber").doesNotExist())
+                .andExpect(jsonPath("$.cvv").doesNotExist())
+                .andExpect(jsonPath("$.detail").doesNotExist())
+                .andExpect(jsonPath("$.instance").doesNotExist());
 
-        // Without the header the controller still supplies a usable key, so the
-        // write path always receives a non-null key and the store's non-null contract holds.
-        ArgumentCaptor<String> keyCaptor = ArgumentCaptor.forClass(String.class);
-        verify(commandService).process(any(), keyCaptor.capture());
-        assertThat(keyCaptor.getValue()).isNotBlank();
+        // The gateway never invents a key: without a caller-supplied one the request must not reach
+        // the write path at all, otherwise a naive retry would authorize the payment twice.
+        verifyNoInteractions(commandService);
     }
 
     @Test

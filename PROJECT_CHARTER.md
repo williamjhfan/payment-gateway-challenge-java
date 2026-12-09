@@ -143,7 +143,7 @@
 
 **`POST /payments`**
 
-Header：`Idempotency-Key`（可选，但实现完整语义）。
+Header：`Idempotency-Key`（**必填**；缺失返回 `400 INVALID_REQUEST`，服务端不生成兜底 key）。
 
 Body 使用 `source` 对象隔离 PCI：
 

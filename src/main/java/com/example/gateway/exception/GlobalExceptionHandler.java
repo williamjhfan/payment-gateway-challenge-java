@@ -2,10 +2,12 @@ package com.example.gateway.exception;
 
 import com.example.gateway.api.model.ProblemDetails;
 import com.example.gateway.domain.GatewayErrorCode;
+import jakarta.validation.ConstraintViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 
@@ -49,6 +51,28 @@ public class GlobalExceptionHandler {
     /** OpenAPI {@code @Valid} failures are stopped at the controller boundary. */
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ProblemDetails> handleSchemaViolation(MethodArgumentNotValidException failure) {
+        return problem(GatewayErrorCode.INVALID_REQUEST);
+    }
+
+    /**
+     * {@code Idempotency-Key} is mandatory on {@code POST /payments}, so Spring raises this while
+     * resolving the header - before the controller body runs. It needs its own mapping: without it
+     * the {@link Exception} catch-all below would report a client mistake as a 500.
+     */
+    @ExceptionHandler(MissingRequestHeaderException.class)
+    public ResponseEntity<ProblemDetails> handleMissingHeader(MissingRequestHeaderException failure) {
+        return problem(GatewayErrorCode.INVALID_REQUEST);
+    }
+
+    /**
+     * The generated {@code @Size(max = 255)} on the mandatory header is enforced by method
+     * validation, which runs before the controller body. Without this mapping the {@link Exception}
+     * catch-all would answer a permanent client mistake with {@code 500 retryable = true} and invite
+     * the caller to replay a request that can never succeed.
+     */
+    @ExceptionHandler(ConstraintViolationException.class)
+    public ResponseEntity<ProblemDetails> handleConstraintViolation(ConstraintViolationException failure) {
+        // The violation message names the offending value, so it is deliberately not copied.
         return problem(GatewayErrorCode.INVALID_REQUEST);
     }
 

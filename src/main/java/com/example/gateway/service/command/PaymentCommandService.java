@@ -19,6 +19,8 @@ import com.example.gateway.service.validation.PaymentRequestValidator;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 /**
@@ -32,7 +34,9 @@ import org.springframework.stereotype.Service;
  * vocabulary, and {@code ProcessorInvoker} owns exception translation.
  *
  * <p>INV-5: every terminal outcome, including {@code REJECTED} and {@code UNKNOWN}, is written back
- * through {@code markCompleted}; no slot is left {@code PENDING}.
+ * through {@code markCompleted}; no slot is left {@code PENDING}. An unexpected runtime failure after
+ * the claim is caught, stored as {@code UNKNOWN / GATEWAY_INTERNAL_ERROR} and then re-thrown, so the
+ * key can never answer {@code 409} until the TTL sweep and the client still sees its 500.
  *
  * <p>PCI: the raw PAN and CVV live only inside {@link #processorRequestOf} and the
  * {@link ProcessorRequest} it builds. The persisted aggregate keeps the last four digits only.
@@ -42,6 +46,8 @@ public class PaymentCommandService {
 
     /** Number of trailing PAN digits that survive the processor call (INV-1). */
     private static final int LAST_FOUR_LENGTH = 4;
+
+    private static final Logger LOG = LoggerFactory.getLogger(PaymentCommandService.class);
 
     private final IdempotencyService idempotencyService;
     private final PaymentRequestValidator validator;
@@ -89,24 +95,35 @@ public class PaymentCommandService {
         }
         paymentMetrics.recordIdempotencyEvent(IdempotencyResult.ABSENT);
 
-        if (validator.validate(request).isPresent()) {
-            // A gateway-side refusal is cached like any other terminal result, otherwise the same
-            // key could re-run validation (and hit the processor later) forever.
-            return completeAsRejected(idempotencyKey, fingerprint, request);
+        // Safety net: if an unexpected runtime exception occurs after claiming the idempotency slot, we must explicitly release it by marking it COMPLETED to prevent the merchant from being locked out with a 409 Conflict.
+        try {
+            if (validator.validate(request).isPresent()) {
+                // A gateway-side refusal is cached like any other terminal result, otherwise the same
+                // key could re-run validation (and hit the processor later) forever.
+                return completeAsRejected(idempotencyKey, fingerprint, request);
+            }
+
+            Optional<PaymentProcessor> routed = routingEngine.select(request.getMerchantAccount());
+            if (routed.isEmpty()) {
+                return completeAsRejected(idempotencyKey, fingerprint, request);
+            }
+
+            ProcessorResult processorResult =
+                    processorInvoker.invoke(routed.get(), processorRequestOf(request));
+
+            Payment payment = paymentRepository.save(toPayment(processorResult, request));
+            paymentMetrics.recordOutcome(payment.status());
+            idempotencyService.markCompleted(idempotencyKey, fingerprint, payment);
+            return payment;
+        } catch (RuntimeException failure) {
+            // The slot is ours until markCompleted, so an unexpected failure must not leave it
+            // PENDING. The claim itself deliberately sits outside this try: an already-mapped
+            // IdempotencyConflictException / IdempotencyKeyReusedException comes from
+            // checkAndMarkPending, i.e. from a slot we do NOT own, and must never be released here.
+            releasePendingSlot(idempotencyKey, fingerprint, request, failure);
+            // Rethrown, not swallowed: the client still gets its 500 from GlobalExceptionHandler.
+            throw failure;
         }
-
-        Optional<PaymentProcessor> routed = routingEngine.select(request.getMerchantAccount());
-        if (routed.isEmpty()) {
-            return completeAsRejected(idempotencyKey, fingerprint, request);
-        }
-
-        ProcessorResult processorResult =
-                processorInvoker.invoke(routed.get(), processorRequestOf(request));
-
-        Payment payment = paymentRepository.save(toPayment(processorResult, request));
-        paymentMetrics.recordOutcome(payment.status());
-        idempotencyService.markCompleted(idempotencyKey, fingerprint, payment);
-        return payment;
     }
 
     private String fingerprintOf(PaymentRequest request) {
@@ -176,6 +193,51 @@ public class PaymentCommandService {
         idempotencyService.markCompleted(idempotencyKey, fingerprint, rejected);
         paymentMetrics.recordOutcome(PaymentStatus.REJECTED);
         return rejected;
+    }
+
+    /**
+     * Releases a PENDING slot after an unexpected failure by completing it with the outcome the
+     * client is about to receive anyway: {@code UNKNOWN / GATEWAY_INTERNAL_ERROR}, i.e. the 500 that
+     * {@code GlobalExceptionHandler} derives from the re-thrown failure.
+     *
+     * <p>Best effort by construction: if the release itself fails, the original failure is left
+     * intact and the release error is attached as suppressed (and logged). Replacing it would hide
+     * the real cause and change the status the client sees, and the slot leak is exactly what
+     * operators need to see in the log.
+     */
+    private void releasePendingSlot(String idempotencyKey, String fingerprint,
+                                    PaymentRequest request, RuntimeException failure) {
+        try {
+            idempotencyService.markCompleted(idempotencyKey, fingerprint, unknownPaymentOf(request));
+        } catch (RuntimeException releaseFailure) {
+            failure.addSuppressed(releaseFailure);
+            LOG.error("Could not release the PENDING idempotency slot after an unexpected failure; "
+                    + "the key stays blocked until the TTL sweep", releaseFailure);
+        }
+    }
+
+    /**
+     * The business view of an unexpected gateway failure. Mirrors {@link #toPayment} field by field,
+     * except that the outcome is {@code UNKNOWN / GATEWAY_INTERNAL_ERROR / retryable = true}: the
+     * gateway cannot know whether the payment was effected, which is the same thing the 500 tells
+     * the merchant.
+     */
+    private Payment unknownPaymentOf(PaymentRequest request) {
+        PaymentSource source = request.getSource();
+        return new Payment(
+                UUID.randomUUID(),
+                PaymentStatus.UNKNOWN,
+                GatewayErrorCode.GATEWAY_INTERNAL_ERROR,
+                true,
+                lastFour(source.getCardNumber()),
+                source.getExpiryMonth(),
+                source.getExpiryYear(),
+                request.getCurrency(),
+                request.getAmount(),
+                request.getReferenceId(),
+                request.getMerchantAccount(),
+                null,
+                Instant.now());
     }
 
     private static String lastFour(String pan) {

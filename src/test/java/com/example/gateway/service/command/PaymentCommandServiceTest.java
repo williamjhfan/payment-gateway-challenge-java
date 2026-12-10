@@ -1,12 +1,14 @@
 package com.example.gateway.service.command;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -211,6 +213,48 @@ class PaymentCommandServiceTest {
                 .isEqualTo(1.0);
         assertThat(meterRegistry.get("payment.idempotency.events").tag("result", "ABSENT")
                 .counter().count()).isEqualTo(1.0);
+    }
+
+    @Test
+    void unexpectedExceptionDuringSaveReleasesPendingLock() {
+        givenClaimedSlot(Optional.empty());
+        given(validator.validate(request)).willReturn(Optional.empty());
+        given(routingEngine.select(MERCHANT_ACCOUNT)).willReturn(Optional.of(processor));
+        given(processorInvoker.invoke(eq(processor), any(ProcessorRequest.class)))
+                .willReturn(new ProcessorResult(PaymentStatus.AUTHORIZED, null, false, "auth-9"));
+        given(paymentRepository.save(any(Payment.class)))
+                .willThrow(new RuntimeException("DB Connection Lost"));
+
+        assertThatThrownBy(() -> service().process(request, KEY))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessage("DB Connection Lost");
+
+        // The slot must not stay PENDING: it is completed with the outcome the client's 500 implies,
+        // so a same-key retry replays this result instead of collecting a 409 until the TTL sweep.
+        verify(idempotencyService).markCompleted(eq(KEY), eq(FINGERPRINT), argThat(stored ->
+                stored.status() == PaymentStatus.UNKNOWN
+                        && stored.gatewayErrorCode() == GatewayErrorCode.GATEWAY_INTERNAL_ERROR));
+    }
+
+    @Test
+    void failedSlotReleaseDoesNotMaskTheUnexpectedException() {
+        givenClaimedSlot(Optional.empty());
+        given(validator.validate(request)).willReturn(Optional.empty());
+        given(routingEngine.select(MERCHANT_ACCOUNT)).willReturn(Optional.of(processor));
+        given(processorInvoker.invoke(eq(processor), any(ProcessorRequest.class)))
+                .willReturn(new ProcessorResult(PaymentStatus.AUTHORIZED, null, false, "auth-9"));
+        given(paymentRepository.save(any(Payment.class)))
+                .willThrow(new RuntimeException("DB Connection Lost"));
+        willThrow(new IllegalStateException("store unavailable"))
+                .given(idempotencyService).markCompleted(eq(KEY), eq(FINGERPRINT), any(Payment.class));
+
+        // The client must see the real cause (still a 500), never a release artefact.
+        assertThatThrownBy(() -> service().process(request, KEY))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessage("DB Connection Lost")
+                .satisfies(failure -> assertThat(failure.getSuppressed())
+                        .singleElement()
+                        .isInstanceOf(IllegalStateException.class));
     }
 
     private void givenClaimedSlot(Optional<Payment> replay) {

@@ -31,8 +31,8 @@ class SwaggerUiSmokeTest {
                 .as("the generated document must describe the payment API")
                 .contains("\"title\":\"Payment Gateway API\"")
                 .contains("\"openapi\"")
-                .contains("\"/payments\"")
-                .contains("\"/payments/{id}\"")
+                .contains("\"/v1/payments\"")
+                .contains("\"/v1/payments/{id}\"")
                 .contains("\"PaymentResponse\"")
                 .contains("\"PaymentRequest\"");
     }

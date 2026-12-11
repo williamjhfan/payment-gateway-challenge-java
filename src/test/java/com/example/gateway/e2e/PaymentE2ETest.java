@@ -146,12 +146,12 @@ class PaymentE2ETest {
         if (idempotencyKey != null) {
             headers.set("Idempotency-Key", idempotencyKey);
         }
-        return restTemplate.exchange(baseUrl() + "/payments", HttpMethod.POST,
+        return restTemplate.exchange(baseUrl() + "/v1/payments", HttpMethod.POST,
                 new HttpEntity<>(body, headers), String.class);
     }
 
     private ResponseEntity<String> getPayment(String id) {
-        return restTemplate.exchange(baseUrl() + "/payments/" + id, HttpMethod.GET, null, String.class);
+        return restTemplate.exchange(baseUrl() + "/v1/payments/" + id, HttpMethod.GET, null, String.class);
     }
 
     private String baseUrl() {

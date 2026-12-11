@@ -4,7 +4,6 @@ import com.example.gateway.api.DefaultApi;
 import com.example.gateway.api.model.PaymentRequest;
 import com.example.gateway.api.model.PaymentResponse;
 import com.example.gateway.domain.Payment;
-import com.example.gateway.exception.InvalidRequestException;
 import com.example.gateway.service.command.PaymentCommandService;
 import com.example.gateway.service.query.PaymentQueryService;
 import java.util.UUID;

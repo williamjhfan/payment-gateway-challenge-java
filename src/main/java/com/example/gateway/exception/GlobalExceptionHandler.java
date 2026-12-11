@@ -55,9 +55,9 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * {@code Idempotency-Key} is mandatory on {@code POST /payments}, so Spring raises this while
-     * resolving the header - before the controller body runs. It needs its own mapping: without it
-     * the {@link Exception} catch-all below would report a client mistake as a 500.
+     * {@code Idempotency-Key} is mandatory on {@code POST /v1/payments}, so Spring raises this
+     * while resolving the header - before the controller body runs. It needs its own mapping:
+     * without it the {@link Exception} catch-all below would report a client mistake as a 500.
      */
     @ExceptionHandler(MissingRequestHeaderException.class)
     public ResponseEntity<ProblemDetails> handleMissingHeader(MissingRequestHeaderException failure) {

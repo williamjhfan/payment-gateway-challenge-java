@@ -9,8 +9,8 @@
 ## 1. Overview
 
 A card-payment authorization gateway built with **Java 21** and **Spring Boot 3.3**. It exposes two
-REST endpoints — `POST /payments` to authorize a payment against a bank simulator and
-`GET /payments/{id}` to read one back — and models every outcome as one of four terminal states.
+REST endpoints — `POST /v1/payments` to authorize a payment against a bank simulator and
+`GET /v1/payments/{id}` to read one back — and models every outcome as one of four terminal states.
 
 The service is contract-first: the OpenAPI document is the single source of truth, the controller
 implements the generated interface, and the whole design is shaped around four properties a payment
@@ -50,7 +50,7 @@ This is an offline, single-instance take-home exercise. The following decisions 
 
 ```mermaid
 graph TD
-    Client["Merchant client"] -->|"POST /payments"| Api["Payment API<br/>Controller"]
+    Client["Merchant client"] -->|"POST /v1/payments"| Api["Payment API<br/>Controller"]
     Client -->|"GET payment by id"| Api
     Api --> Cmd["Command Service<br/>orchestration + idempotency"]
     Api --> Qry["Query Service<br/>read by id"]
@@ -119,7 +119,7 @@ sequenceDiagram
     participant S as Command Service
     participant I as Idempotency Store
 
-    C->>A: POST /payments (same Idempotency-Key)
+    C->>A: POST /v1/payments (same Idempotency-Key)
     A->>S: process(request, key)
     S->>I: checkAndMarkPending(key, fingerprint)
     I-->>S: COMPLETED, with the stored result
@@ -135,22 +135,22 @@ means "same key, different request".
 
 ## 6. API Contract
 
-Every `POST /payments` call **must** carry the `Idempotency-Key` header (mandatory, ≤ 255 chars);
-`GET /payments/{id}` takes none. The table below maps each endpoint/status pair to its problem body.
+Every `POST /v1/payments` call **must** carry the `Idempotency-Key` header (mandatory, ≤ 255 chars);
+`GET /v1/payments/{id}` takes none. The table below maps each endpoint/status pair to its problem body.
 
 | Endpoint | Status | `type` (RFC 7807) | `gatewayErrorCode` | `retryable` |
 |---|---|---|---|---|
-| `POST /payments` | `201` | — (payment body) | — | `false` |
-| `POST /payments` | `400` | `urn:gateway:error:invalid-request` | `INVALID_REQUEST` | `false` |
-| `GET /payments/{id}` | `404` | `urn:gateway:error:invalid-request` | `PAYMENT_NOT_FOUND` | `false` |
-| `POST /payments` | `409` | `urn:gateway:error:idempotency-in-progress` | `IDEMPOTENCY_IN_PROGRESS` | `true` |
-| `POST /payments` | `422` | `urn:gateway:error:idempotency-key-reused` | `IDEMPOTENCY_KEY_REUSED` | `false` |
-| `POST /payments` | `500` | `urn:gateway:error:internal-error` | `GATEWAY_INTERNAL_ERROR` | `true` |
-| `POST /payments` | `502` | `urn:gateway:error:processor-uncertain` | `PROCESSOR_UNCERTAIN` | `true` |
-| `POST /payments` | `503` | `urn:gateway:error:processor-unavailable` | `PROCESSOR_UNAVAILABLE` | `true` |
-| `POST /payments` | `504` | `urn:gateway:error:processor-timeout` | `PROCESSOR_TIMEOUT` | `true` |
+| `POST /v1/payments` | `201` | — (payment body) | — | `false` |
+| `POST /v1/payments` | `400` | `urn:gateway:error:invalid-request` | `INVALID_REQUEST` | `false` |
+| `GET /v1/payments/{id}` | `404` | `urn:gateway:error:invalid-request` | `PAYMENT_NOT_FOUND` | `false` |
+| `POST /v1/payments` | `409` | `urn:gateway:error:idempotency-in-progress` | `IDEMPOTENCY_IN_PROGRESS` | `true` |
+| `POST /v1/payments` | `422` | `urn:gateway:error:idempotency-key-reused` | `IDEMPOTENCY_KEY_REUSED` | `false` |
+| `POST /v1/payments` | `500` | `urn:gateway:error:internal-error` | `GATEWAY_INTERNAL_ERROR` | `true` |
+| `POST /v1/payments` | `502` | `urn:gateway:error:processor-uncertain` | `PROCESSOR_UNCERTAIN` | `true` |
+| `POST /v1/payments` | `503` | `urn:gateway:error:processor-unavailable` | `PROCESSOR_UNAVAILABLE` | `true` |
+| `POST /v1/payments` | `504` | `urn:gateway:error:processor-timeout` | `PROCESSOR_TIMEOUT` | `true` |
 
-`Idempotency-Key` is **mandatory** on `POST /payments`. A request without the header is rejected
+`Idempotency-Key` is **mandatory** on `POST /v1/payments`. A request without the header is rejected
 with `400` / `INVALID_REQUEST` while Spring resolves the arguments — before validation runs and
 before any processor is touched. A blank or whitespace-only value is refused the same way, as is one
 longer than 255 characters — every blank-key caller would otherwise share a single idempotency slot.
@@ -276,7 +276,7 @@ and its **last digit** picks the simulator outcome: odd → authorized, even →
 `0` → uncertain / 502). The `Idempotency-Key` header is **required** — see section 6:
 
 ```bash
-curl -s -X POST http://localhost:8090/payments \
+curl -s -X POST http://localhost:8090/v1/payments \
   -H 'Content-Type: application/json' \
   -H 'Idempotency-Key: demo-order-42' \
   -d '{

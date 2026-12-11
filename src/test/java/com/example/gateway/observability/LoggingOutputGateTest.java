@@ -90,6 +90,6 @@ class LoggingOutputGateTest {
         headers.setContentType(MediaType.APPLICATION_JSON);
         headers.set("Idempotency-Key", "log-" + UUID.randomUUID());
         headers.set(ApiObservabilityInterceptor.CORRELATION_HEADER, CORRELATION_ID);
-        return restTemplate.exchange("/payments", HttpMethod.POST, new HttpEntity<>(BODY, headers), String.class);
+        return restTemplate.exchange("/v1/payments", HttpMethod.POST, new HttpEntity<>(BODY, headers), String.class);
     }
 }

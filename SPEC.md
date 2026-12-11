@@ -188,10 +188,10 @@ REJECTED 表示 gateway 在调用 processor 之前就拒绝了请求（业务校
 
 - **不持久化**：REJECTED 路径不调用 PaymentRepository.save。
 - **仅幂等记录持有首次响应**：商户通过同一 Idempotency-Key 重放获取首次 REJECTED 响应。
-- **GET 返回 404**：GET /payments/{id} 对 REJECTED 支付返回 404，因为该 payment 从未持久化。
+- **GET 返回 404**：GET /v1/payments/{id} 对 REJECTED 支付返回 404，因为该 payment 从未持久化。
 - **测试点**（Slice 10 覆盖）：
   * POST 无效请求 → 400，body 为 ProblemDetails（type=urn:gateway:error:invalid-request, gatewayErrorCode=INVALID_REQUEST），**不含 payment id**（REJECTED 从未持久化，无 id 可返回）
-  * GET /payments/{任意 UUID} → 404，因为该 payment 从未持久化
+  * GET /v1/payments/{任意 UUID} → 404，因为该 payment 从未持久化
   * 同一 Idempotency-Key 重放 POST → 返回首次 REJECTED 响应（幂等 replay，不重新校验；这是商户获取首次 REJECTED 结果的唯一途径）
 
 对比：AUTHORIZED / DECLINED / UNKNOWN 都经过 processor 调用，属于"支付已发生"或"支付结果不确定"，均持久化。只有 REJECTED 例外。
@@ -227,7 +227,7 @@ servers:
   - url: http://localhost:8090
 
 paths:
-  /payments:
+  /v1/payments:
     post:
       operationId: postPayment
       summary: Authorize a payment
@@ -283,7 +283,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ProblemDetails'
 
-  /payments/{id}:
+  /v1/payments/{id}:
     get:
       operationId: getPayment
       summary: Retrieve a payment by id
@@ -507,7 +507,7 @@ PaymentController
      Note: REJECTED is NOT persisted via PaymentRepository.save. Only the idempotency record
      holds the REJECTED response. Semantics: gateway rejected the request before the processor
      was involved; this is not a "payment happened" event. Merchant retrieves the first REJECTED
-     response by replaying the same Idempotency-Key. GET /payments/{id} for a REJECTED payment
+     response by replaying the same Idempotency-Key. GET /v1/payments/{id} for a REJECTED payment
      returns 404 (see SPEC 3.5).
 5. processor = RoutingEngine.select(merchantAccount)
      Optional.empty() → markCompleted(REJECTED, INVALID_REQUEST) → return 400

@@ -17,7 +17,12 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 @Configuration
 public class ObservabilityConfiguration implements WebMvcConfigurer {
 
-    private static final String PAYMENT_API_PATTERN = "/payments/**";
+    /**
+     * Versioned payment API root. The wildcard covers {@code /v1} today and any future
+     * {@code /v2} without re-registering the interceptor - a new version must not silently lose
+     * request metrics and correlation ids.
+     */
+    private static final String PAYMENT_API_PATTERN = "/v*/payments/**";
 
     private final ObjectProvider<MeterRegistry> meterRegistry;
 

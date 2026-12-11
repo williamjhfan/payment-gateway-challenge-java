@@ -141,7 +141,7 @@
 
 ### 5.2 Gateway API
 
-**`POST /payments`**
+**`POST /v1/payments`**
 
 Header：`Idempotency-Key`（**必填**；缺失返回 `400 INVALID_REQUEST`，服务端不生成兜底 key）。
 
@@ -248,7 +248,7 @@ Response `400` / `404` / `409` / `422` / `500` / `502` / `503` / `504` 全部使
 
 **Response schema 中不存在 `cardNumber` 与 `cvv`。**
 
-**`GET /payments/{id}`**
+**`GET /v1/payments/{id}`**
 
 - `200` 返回 `PaymentResponse`；`404` 返回 Problem Details。同样不暴露 PCI 字段。
 

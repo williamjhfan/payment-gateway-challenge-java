@@ -117,6 +117,6 @@ class ObservabilityMetricsGateTest {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
         headers.set("Idempotency-Key", "metrics-" + UUID.randomUUID());
-        return restTemplate.exchange("/payments", HttpMethod.POST, new HttpEntity<>(body, headers), String.class);
+        return restTemplate.exchange("/v1/payments", HttpMethod.POST, new HttpEntity<>(body, headers), String.class);
     }
 }

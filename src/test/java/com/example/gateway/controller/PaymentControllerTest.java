@@ -77,7 +77,7 @@ class PaymentControllerTest {
         given(commandService.process(any(), any()))
                 .willReturn(payment(PaymentStatus.AUTHORIZED, null, false, "auth-x"));
 
-        mockMvc.perform(post("/payments")
+        mockMvc.perform(post("/v1/payments")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("Idempotency-Key", KEY)
                         .content(REQUEST_BODY))
@@ -114,7 +114,7 @@ class PaymentControllerTest {
         given(commandService.process(any(), any()))
                 .willReturn(payment(PaymentStatus.DECLINED, null, false, null));
 
-        mockMvc.perform(post("/payments")
+        mockMvc.perform(post("/v1/payments")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("Idempotency-Key", KEY)
                         .content(REQUEST_BODY))
@@ -129,7 +129,7 @@ class PaymentControllerTest {
         given(commandService.process(any(), any())).willReturn(
                 payment(PaymentStatus.UNKNOWN, GatewayErrorCode.PROCESSOR_UNAVAILABLE, true, null));
 
-        mockMvc.perform(post("/payments")
+        mockMvc.perform(post("/v1/payments")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("Idempotency-Key", KEY)
                         .content(REQUEST_BODY))
@@ -149,7 +149,7 @@ class PaymentControllerTest {
         given(queryService.findById(PAYMENT_ID))
                 .willReturn(payment(PaymentStatus.AUTHORIZED, null, false, "auth-x"));
 
-        mockMvc.perform(get("/payments/{id}", PAYMENT_ID))
+        mockMvc.perform(get("/v1/payments/{id}", PAYMENT_ID))
                 .andExpect(status().isOk())
                 .andExpect(content().contentType(MediaType.APPLICATION_JSON))
                 .andExpect(jsonPath("$.id").value(PAYMENT_ID.toString()))
@@ -167,7 +167,7 @@ class PaymentControllerTest {
     void getPaymentReturns404() throws Exception {
         given(queryService.findById(PAYMENT_ID)).willThrow(new PaymentNotFoundException(PAYMENT_ID));
 
-        mockMvc.perform(get("/payments/{id}", PAYMENT_ID))
+        mockMvc.perform(get("/v1/payments/{id}", PAYMENT_ID))
                 .andExpect(status().isNotFound())
                 .andExpect(content().contentType("application/problem+json"))
                 .andExpect(jsonPath("$.status").value(404))
@@ -183,7 +183,7 @@ class PaymentControllerTest {
     void postPaymentReturns400InvalidRequest() throws Exception {
         given(commandService.process(any(), any())).willThrow(new InvalidRequestException());
 
-        MvcResult result = mockMvc.perform(post("/payments")
+        MvcResult result = mockMvc.perform(post("/v1/payments")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("Idempotency-Key", KEY)
                         .content(REQUEST_BODY))
@@ -222,7 +222,7 @@ class PaymentControllerTest {
     void postPaymentReturns409IdempotencyInProgress() throws Exception {
         given(commandService.process(any(), any())).willThrow(new IdempotencyConflictException());
 
-        mockMvc.perform(post("/payments")
+        mockMvc.perform(post("/v1/payments")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("Idempotency-Key", KEY)
                         .content(REQUEST_BODY))
@@ -252,7 +252,7 @@ class PaymentControllerTest {
     void postPaymentReturns422IdempotencyKeyReused() throws Exception {
         given(commandService.process(any(), any())).willThrow(new IdempotencyKeyReusedException());
 
-        mockMvc.perform(post("/payments")
+        mockMvc.perform(post("/v1/payments")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("Idempotency-Key", KEY)
                         .content(REQUEST_BODY))
@@ -283,7 +283,7 @@ class PaymentControllerTest {
         given(commandService.process(any(), any())).willReturn(
                 payment(PaymentStatus.UNKNOWN, GatewayErrorCode.PROCESSOR_UNAVAILABLE, true, null));
 
-        mockMvc.perform(post("/payments")
+        mockMvc.perform(post("/v1/payments")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("Idempotency-Key", KEY)
                         .content(REQUEST_BODY))
@@ -314,7 +314,7 @@ class PaymentControllerTest {
         given(commandService.process(any(), any())).willReturn(
                 payment(PaymentStatus.REJECTED, GatewayErrorCode.INVALID_REQUEST, false, null));
 
-        mockMvc.perform(post("/payments")
+        mockMvc.perform(post("/v1/payments")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("Idempotency-Key", KEY)
                         .content(REQUEST_BODY))
@@ -324,7 +324,7 @@ class PaymentControllerTest {
         // A REJECTED payment is never persisted, so it can never be retrieved by id.
         given(queryService.findById(PAYMENT_ID)).willThrow(new PaymentNotFoundException(PAYMENT_ID));
 
-        mockMvc.perform(get("/payments/{id}", PAYMENT_ID))
+        mockMvc.perform(get("/v1/payments/{id}", PAYMENT_ID))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.gatewayErrorCode").value("PAYMENT_NOT_FOUND"))
                 .andExpect(jsonPath("$.title").value("Not Found"))
@@ -336,7 +336,7 @@ class PaymentControllerTest {
     void postWithOverlongIdempotencyKeyReturns400() throws Exception {
         // The contract caps the key at 255 characters. That is a permanent client mistake, so it
         // must not be answered with 500 retryable = true.
-        mockMvc.perform(post("/payments")
+        mockMvc.perform(post("/v1/payments")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("Idempotency-Key", "k".repeat(256))
                         .content(REQUEST_BODY))
@@ -355,7 +355,7 @@ class PaymentControllerTest {
     void postWithBlankIdempotencyKeyReturns400() throws Exception {
         // A blank header passes @RequestHeader(required = true) but is not a key: it must not be
         // accepted, because every blank-key caller would share a single slot in the store.
-        mockMvc.perform(post("/payments")
+        mockMvc.perform(post("/v1/payments")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("Idempotency-Key", "   ")
                         .content(REQUEST_BODY))
@@ -371,7 +371,7 @@ class PaymentControllerTest {
 
     @Test
     void postWithoutIdempotencyKeyReturns400() throws Exception {
-        mockMvc.perform(post("/payments")
+        mockMvc.perform(post("/v1/payments")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(REQUEST_BODY))
                 // 1. status
@@ -401,7 +401,7 @@ class PaymentControllerTest {
         given(commandService.process(any(), any())).willReturn(
                 payment(PaymentStatus.UNKNOWN, GatewayErrorCode.PROCESSOR_TIMEOUT, true, null));
 
-        mockMvc.perform(post("/payments")
+        mockMvc.perform(post("/v1/payments")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("Idempotency-Key", KEY)
                         .content(REQUEST_BODY))
@@ -419,7 +419,7 @@ class PaymentControllerTest {
         given(commandService.process(any(), any())).willReturn(
                 payment(PaymentStatus.UNKNOWN, GatewayErrorCode.PROCESSOR_UNCERTAIN, true, null));
 
-        mockMvc.perform(post("/payments")
+        mockMvc.perform(post("/v1/payments")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("Idempotency-Key", KEY)
                         .content(REQUEST_BODY))
@@ -437,7 +437,7 @@ class PaymentControllerTest {
         given(commandService.process(any(), any())).willReturn(
                 payment(PaymentStatus.UNKNOWN, GatewayErrorCode.GATEWAY_INTERNAL_ERROR, true, null));
 
-        mockMvc.perform(post("/payments")
+        mockMvc.perform(post("/v1/payments")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("Idempotency-Key", KEY)
                         .content(REQUEST_BODY))

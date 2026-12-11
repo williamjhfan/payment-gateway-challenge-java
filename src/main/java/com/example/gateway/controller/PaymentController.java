@@ -42,13 +42,6 @@ public class PaymentController implements DefaultApi {
         // method is reached. Never generate a key here: a client that retries after a timeout must
         // replay its own key, because a server-invented key would authorize the payment a second
         // time - which is exactly the double charge idempotency exists to prevent.
-        if (idempotencyKey.isBlank()) {
-            // A blank header satisfies @RequestHeader(required = true) yet carries no key at all.
-            // Without this guard every blank-key caller would share one slot in the store, so
-            // unrelated merchants would collide with 409/422; refusing it is the honest answer.
-            throw new InvalidRequestException();
-        }
-
         return apiMapper.toHttpResponse(commandService.process(paymentRequest, idempotencyKey));
     }
 

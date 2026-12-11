@@ -46,8 +46,6 @@ public class PaymentController implements DefaultApi {
 
     @Override
     public ResponseEntity<PaymentResponse> getPayment(UUID id) {
-        // A miss surfaces as PaymentNotFoundException -> 404 via GlobalExceptionHandler.
-        Payment payment = queryService.findById(id);
-        return ResponseEntity.ok().body(apiMapper.toDto(payment));
+        return ResponseEntity.ok().body(apiMapper.toDto(queryService.findById(id)));
     }
 }

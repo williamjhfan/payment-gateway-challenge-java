@@ -3,7 +3,6 @@ package com.example.gateway.exception;
 import com.example.gateway.api.model.ProblemDetails;
 import com.example.gateway.domain.GatewayErrorCode;
 import jakarta.validation.ConstraintViolationException;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -19,19 +18,9 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
  * body, so a PAN/CVV that slipped into an exception message could not leak.
  *
  * <p>The body carries exactly the five contract fields and the RFC 7807 diagnostic fields are never
- * set. Status, {@code type} and {@code title} are all derived from the {@link GatewayErrorCode}, so
- * the error vocabulary maps to HTTP in one table instead of being duplicated per handler:
- *
- * <pre>
- * INVALID_REQUEST           400  urn:gateway:error:invalid-request          Bad Request
- * PAYMENT_NOT_FOUND         404  urn:gateway:error:invalid-request          Not Found
- * IDEMPOTENCY_IN_PROGRESS   409  urn:gateway:error:idempotency-in-progress Conflict
- * IDEMPOTENCY_KEY_REUSED    422  urn:gateway:error:idempotency-key-reused   Unprocessable Entity
- * GATEWAY_INTERNAL_ERROR    500  urn:gateway:error:internal-error           Internal Server Error
- * PROCESSOR_UNCERTAIN       502  urn:gateway:error:processor-uncertain      Bad Gateway
- * PROCESSOR_UNAVAILABLE     503  urn:gateway:error:processor-unavailable    Service Unavailable
- * PROCESSOR_TIMEOUT         504  urn:gateway:error:processor-timeout        Gateway Timeout
- * </pre>
+ * set. Status, {@code type} and {@code title} all come from {@link GatewayErrorCode} itself, so this
+ * class keeps no error table of its own: adding a code means adding a constant, never editing a
+ * {@code switch} here (open/closed).
  *
  * <p>Scoped to the controller package so that unmapped paths and disabled actuator endpoints fall
  * through to Spring's own resolvers (404 / 405) instead of being caught by the Exception catch-all
@@ -109,61 +98,26 @@ public class GlobalExceptionHandler {
         return problem(GatewayErrorCode.GATEWAY_INTERNAL_ERROR);
     }
 
+    /**
+     * Renders a code as its contracted problem body.
+     *
+     * <p>The only web-layer decision left is the translation of the contract URN into the generated
+     * {@code ProblemDetails.TypeEnum}; status, title and {@code retryable} are lookups on the enum.
+     */
     private static ResponseEntity<ProblemDetails> problem(GatewayErrorCode gatewayErrorCode) {
-        HttpStatus status = statusFor(gatewayErrorCode);
+        if (!gatewayErrorCode.isProblemResponse()) {
+            // A decline is a 201 payment outcome, so routing one here is a wiring bug rather than a
+            // client error: fail loudly instead of emitting a body with a nonsensical status.
+            throw new IllegalArgumentException("no HTTP problem mapping for " + gatewayErrorCode);
+        }
         ProblemDetails body = new ProblemDetails();
-        body.setType(typeFor(gatewayErrorCode));
-        body.setTitle(titleFor(gatewayErrorCode));
-        body.setStatus(status.value());
+        body.setType(ProblemDetails.TypeEnum.fromValue(gatewayErrorCode.getTypeUrn()));
+        body.setTitle(gatewayErrorCode.getTitle());
+        body.setStatus(gatewayErrorCode.getHttpStatus());
         body.setGatewayErrorCode(gatewayErrorCode.name());
         body.setRetryable(gatewayErrorCode.isRetryable());
-        return ResponseEntity.status(status).contentType(PROBLEM_JSON).body(body);
-    }
-
-    private static HttpStatus statusFor(GatewayErrorCode gatewayErrorCode) {
-        return switch (gatewayErrorCode) {
-            case INVALID_REQUEST -> HttpStatus.BAD_REQUEST;
-            case PAYMENT_NOT_FOUND -> HttpStatus.NOT_FOUND;
-            case IDEMPOTENCY_IN_PROGRESS -> HttpStatus.CONFLICT;
-            case IDEMPOTENCY_KEY_REUSED -> HttpStatus.UNPROCESSABLE_ENTITY;
-            case GATEWAY_INTERNAL_ERROR -> HttpStatus.INTERNAL_SERVER_ERROR;
-            case PROCESSOR_UNCERTAIN -> HttpStatus.BAD_GATEWAY;
-            case PROCESSOR_UNAVAILABLE -> HttpStatus.SERVICE_UNAVAILABLE;
-            case PROCESSOR_TIMEOUT -> HttpStatus.GATEWAY_TIMEOUT;
-            // Declines are a 201 business outcome, never a problem response.
-            case CARD_DECLINED, INSUFFICIENT_FUNDS ->
-                    throw new IllegalArgumentException("no problem status for " + gatewayErrorCode);
-        };
-    }
-
-    private static ProblemDetails.TypeEnum typeFor(GatewayErrorCode gatewayErrorCode) {
-        return switch (gatewayErrorCode) {
-            // The contract has no dedicated 404 URN, so a missing payment reuses invalid-request
-            // while keeping gatewayErrorCode=PAYMENT_NOT_FOUND for the client.
-            case INVALID_REQUEST, PAYMENT_NOT_FOUND -> ProblemDetails.TypeEnum.INVALID_REQUEST;
-            case IDEMPOTENCY_IN_PROGRESS -> ProblemDetails.TypeEnum.IDEMPOTENCY_IN_PROGRESS;
-            case IDEMPOTENCY_KEY_REUSED -> ProblemDetails.TypeEnum.IDEMPOTENCY_KEY_REUSED;
-            case GATEWAY_INTERNAL_ERROR -> ProblemDetails.TypeEnum.INTERNAL_ERROR;
-            case PROCESSOR_UNCERTAIN -> ProblemDetails.TypeEnum.PROCESSOR_UNCERTAIN;
-            case PROCESSOR_UNAVAILABLE -> ProblemDetails.TypeEnum.PROCESSOR_UNAVAILABLE;
-            case PROCESSOR_TIMEOUT -> ProblemDetails.TypeEnum.PROCESSOR_TIMEOUT;
-            case CARD_DECLINED, INSUFFICIENT_FUNDS ->
-                    throw new IllegalArgumentException("no problem type for " + gatewayErrorCode);
-        };
-    }
-
-    private static String titleFor(GatewayErrorCode gatewayErrorCode) {
-        return switch (gatewayErrorCode) {
-            case INVALID_REQUEST -> "Bad Request";
-            case PAYMENT_NOT_FOUND -> "Not Found";
-            case IDEMPOTENCY_IN_PROGRESS -> "Conflict";
-            case IDEMPOTENCY_KEY_REUSED -> "Unprocessable Entity";
-            case GATEWAY_INTERNAL_ERROR -> "Internal Server Error";
-            case PROCESSOR_UNCERTAIN -> "Bad Gateway";
-            case PROCESSOR_UNAVAILABLE -> "Service Unavailable";
-            case PROCESSOR_TIMEOUT -> "Gateway Timeout";
-            case CARD_DECLINED, INSUFFICIENT_FUNDS ->
-                    throw new IllegalArgumentException("no problem title for " + gatewayErrorCode);
-        };
+        return ResponseEntity.status(gatewayErrorCode.getHttpStatus())
+                .contentType(PROBLEM_JSON)
+                .body(body);
     }
 }
